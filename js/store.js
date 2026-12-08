@@ -1,10 +1,11 @@
 /* ============================================
-   Data Store — Turso libSQL Cloud & LocalStorage Cache
-   Clean Knowledge Base & Comprehensive Cheat Sheets
+   Data Store — Unified File Storage + Turso Cloud Sync
+   Preserves backward compatibility with v4 schema
    ============================================ */
-(function () {
+(function (root) {
   'use strict';
 
+  var UtilsRef = root.Utils || (typeof require === 'function' ? require('./utils.js') : null);
   var STORAGE_KEY = 'cyber_notes_v4';
   var DEFAULT_CAT_ID = 'default';
 
@@ -19,6 +20,13 @@
   var Store = {};
   Store.DEFAULT_CAT_ID = DEFAULT_CAT_ID;
   Store.tursoConfig = TURSO_CONFIG;
+
+  function getLocalStorage() {
+    try {
+      if (typeof localStorage !== 'undefined') return localStorage;
+    } catch (e) {}
+    return null;
+  }
 
   /* ---------- Turso HTTP Client ---------- */
   function queryTurso(statements) {
@@ -64,24 +72,30 @@
 
     var categories = (data.categories || []).map(function (c) {
       return {
-        id: String(c.id || Utils.generateId()),
+        id: String(c.id || UtilsRef.generateId()),
         name: String(c.name || '').trim(),
         desc: String(c.desc || '').trim()
       };
     }).filter(function (c) { return c.name; });
 
+    if (!categories.length) {
+      categories.push({ id: DEFAULT_CAT_ID, name: 'Ghi chú chung', desc: 'Thư mục mặc định' });
+    }
+
     var catIds = {};
     categories.forEach(function (c) { catIds[c.id] = true; });
-    var fallbackCatId = categories.length ? categories[0].id : DEFAULT_CAT_ID;
+    var fallbackCatId = categories[0].id;
 
     var entries = (data.entries || []).map(function (e) {
       var isKnow = !!e.isKnowledge || e.type === 'knowledge';
+      var title = String(e.title || '').trim();
       return {
-        id: String(e.id || Utils.generateId()),
+        id: String(e.id || UtilsRef.generateId()),
         type: ['command', 'file', 'folder', 'knowledge'].indexOf(e.type) >= 0 ? e.type : (isKnow ? 'knowledge' : 'command'),
-        title: String(e.title || '').trim(),
+        title: title,
+        filename: String(e.filename || UtilsRef.slugifyFilename(title, '.md')).trim(),
         categoryId: catIds[e.categoryId] ? e.categoryId : fallbackCatId,
-        language: String(e.language || 'Linux').trim(),
+        language: String(e.language || 'Markdown').trim(),
         content: String(e.content || '').trim(),
         code: String(e.code || '').trim(),
         notes: String(e.notes || '').trim(),
@@ -94,12 +108,16 @@
     }).filter(function (e) { return e.title; });
 
     var documents = (data.documents || []).map(function (d) {
+      var title = String(d.title || '').trim();
       return {
-        id: String(d.id || Utils.generateId()),
-        title: String(d.title || '').trim(),
+        id: String(d.id || UtilsRef.generateId()),
+        title: title,
+        filename: String(d.filename || UtilsRef.slugifyFilename(title, '.md')).trim(),
+        categoryId: catIds[d.categoryId] ? d.categoryId : (catIds['pentest'] ? 'pentest' : fallbackCatId),
         description: String(d.description || '').trim(),
         tags: Array.isArray(d.tags) ? d.tags.map(function (t) { return String(t).trim(); }).filter(Boolean) : [],
         content: String(d.content || '').trim(),
+        pinned: !!d.pinned,
         createdAt: Number(d.createdAt) || now,
         updatedAt: Number(d.updatedAt) || now
       };
@@ -114,8 +132,10 @@
   }
 
   function save() {
+    var ls = getLocalStorage();
+    if (!ls) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      ls.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {
       console.error('LocalStorage save error:', e);
     }
@@ -135,7 +155,7 @@
       var entriesRaw = parseResultSet(res.results[1].response && res.results[1].response.result);
       var docsRaw = parseResultSet(res.results[2].response && res.results[2].response.result);
 
-      if (!catsRaw.length && !entriesRaw.length) return false;
+      if (!catsRaw.length && !entriesRaw.length && !docsRaw.length) return false;
 
       var categories = catsRaw.map(function (c) {
         return {
@@ -149,11 +169,13 @@
         var tags = [];
         try { tags = JSON.parse(e.tags || '[]'); } catch (err) { tags = []; }
         var isKnow = e.is_knowledge === 1 || e.is_knowledge === '1' || e.type === 'knowledge';
+        var title = String(e.title || '').trim();
         return {
           id: String(e.id),
           type: e.type || (isKnow ? 'knowledge' : 'command'),
-          title: String(e.title || '').trim(),
-          categoryId: e.category_id || 'default',
+          title: title,
+          filename: UtilsRef.slugifyFilename(title, '.md'),
+          categoryId: e.category_id || DEFAULT_CAT_ID,
           language: String(e.language || 'Linux'),
           content: String(e.content || ''),
           code: String(e.code || ''),
@@ -169,27 +191,30 @@
       var documents = docsRaw.map(function (d) {
         var tags = [];
         try { tags = JSON.parse(d.tags || '[]'); } catch (err) { tags = []; }
+        var title = String(d.title || '').trim();
         return {
           id: String(d.id),
-          title: String(d.title || '').trim(),
+          title: title,
+          filename: UtilsRef.slugifyFilename(title, '.md'),
+          categoryId: 'pentest',
           description: String(d.description || '').trim(),
           tags: Array.isArray(tags) ? tags : [],
           content: String(d.content || ''),
+          pinned: false,
           createdAt: Number(d.created_at) || Date.now(),
           updatedAt: Number(d.updated_at) || Date.now()
         };
       });
 
-      state = {
-        version: 4,
+      state = normalize({
         categories: categories,
         entries: entries,
         documents: documents
-      };
+      });
       save();
 
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-        window.dispatchEvent(new CustomEvent('store:synced', { detail: { count: entries.length } }));
+        window.dispatchEvent(new CustomEvent('store:synced', { detail: { count: entries.length + documents.length } }));
       }
       return true;
     }).catch(function (err) {
@@ -199,35 +224,39 @@
   };
 
   /* ---------- Init Store ---------- */
-  Store.init = function () {
+  Store.init = function (options) {
+    options = options || {};
+    var ls = getLocalStorage();
+    var seed = root.SEED_DATA || options.seedData || null;
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
+      var raw = ls ? ls.getItem(STORAGE_KEY) : null;
       if (raw) {
         var parsed = JSON.parse(raw);
-        if (window.SEED_DATA && (!parsed.entries || parsed.entries.length < window.SEED_DATA.entries.length)) {
-          state = normalize(window.SEED_DATA);
-        } else {
+        if (parsed && (Array.isArray(parsed.entries) || Array.isArray(parsed.documents))) {
           state = normalize(parsed);
+        } else if (seed) {
+          state = normalize(seed);
+        } else {
+          state = normalize({});
         }
-      } else if (window.SEED_DATA) {
-        state = normalize(window.SEED_DATA);
+      } else if (seed) {
+        state = normalize(seed);
       } else {
-        state = normalize({ categories: [], entries: [], documents: [] });
+        state = normalize({});
       }
       save();
     } catch (e) {
       console.error('Store init error:', e);
-      if (window.SEED_DATA) {
-        state = normalize(window.SEED_DATA);
-      }
+      state = seed ? normalize(seed) : normalize({});
       save();
     }
 
-    // Seamlessly sync with Turso cloud in background
-    Store.syncFromTurso();
+    if (!options.skipSync) {
+      Store.syncFromTurso();
+    }
   };
 
-  /* ---------- Categories ---------- */
+  /* ---------- Categories (Folders) ---------- */
   Store.getCategories = function () { return state.categories.slice(); };
 
   Store.getCategory = function (id) {
@@ -241,15 +270,18 @@
 
   Store.addCategory = function (data) {
     var cat = {
-      id: Utils.generateId(),
+      id: UtilsRef.slugifyFilename(data.name || '', '').replace(/^-+|-+$/g, '') || UtilsRef.generateId(),
       name: String(data.name || '').trim(),
       desc: String(data.desc || '').trim()
     };
     if (!cat.name) return null;
+    // Ensure unique id
+    if (Store.getCategory(cat.id)) {
+      cat.id = cat.id + '-' + Math.random().toString(36).slice(2, 6);
+    }
     state.categories.push(cat);
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'INSERT INTO categories (id, name, desc) VALUES (?, ?, ?);',
       args: [
@@ -263,8 +295,7 @@
   };
 
   Store.updateCategory = function (id, data) {
-    var idx = -1;
-    state.categories.forEach(function (c, i) { if (c.id === id) idx = i; });
+    var idx = state.categories.findIndex(function (c) { return c.id === id; });
     if (idx < 0) return false;
 
     var newName = String(data.name || '').trim();
@@ -275,7 +306,6 @@
     state.categories[idx].desc = newDesc;
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'UPDATE categories SET name = ?, desc = ? WHERE id = ?;',
       args: [
@@ -289,19 +319,23 @@
   };
 
   Store.deleteCategory = function (id) {
-    var idx = -1;
-    state.categories.forEach(function (c, i) { if (c.id === id) idx = i; });
+    if (state.categories.length <= 1) return false;
+    var idx = state.categories.findIndex(function (c) { return c.id === id; });
     if (idx < 0) return false;
 
-    var fallbackId = state.categories[0] ? state.categories[0].id : DEFAULT_CAT_ID;
+    var fallbackObj = state.categories.find(function (c) { return c.id !== id; });
+    var fallbackId = fallbackObj ? fallbackObj.id : DEFAULT_CAT_ID;
+
     state.entries.forEach(function (e) {
       if (e.categoryId === id) e.categoryId = fallbackId;
+    });
+    state.documents.forEach(function (d) {
+      if (d.categoryId === id) d.categoryId = fallbackId;
     });
 
     state.categories.splice(idx, 1);
     save();
 
-    // Async sync to Turso
     queryTurso([
       {
         sql: 'UPDATE entries SET category_id = ? WHERE category_id = ?;',
@@ -316,7 +350,96 @@
     return true;
   };
 
-  /* ---------- Entries (All) ---------- */
+  /* ---------- Unified File Model ---------- */
+  function mapEntryToFile(e) {
+    return {
+      id: e.id,
+      isDoc: false,
+      sourceType: 'entry',
+      filename: e.filename || UtilsRef.slugifyFilename(e.title, '.md'),
+      title: e.title,
+      categoryId: e.categoryId,
+      categoryName: Store.getCategoryName(e.categoryId),
+      type: e.type || 'command',
+      language: e.language || 'Markdown',
+      content: e.content || '',
+      code: e.code || '',
+      notes: e.notes || '',
+      tags: (e.tags || []).slice(),
+      pinned: !!e.pinned,
+      createdAt: e.createdAt,
+      updatedAt: e.updatedAt
+    };
+  }
+
+  function mapDocToFile(d) {
+    return {
+      id: d.id,
+      isDoc: true,
+      sourceType: 'doc',
+      filename: d.filename || UtilsRef.slugifyFilename(d.title, '.md'),
+      title: d.title,
+      categoryId: d.categoryId || (Store.getCategory('pentest') ? 'pentest' : (state.categories[0] ? state.categories[0].id : DEFAULT_CAT_ID)),
+      categoryName: Store.getCategoryName(d.categoryId || 'pentest'),
+      type: 'knowledge',
+      language: 'Markdown',
+      content: d.content || '',
+      code: '',
+      notes: d.description || '',
+      tags: (d.tags || []).slice(),
+      pinned: !!d.pinned,
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt
+    };
+  }
+
+  Store.getAllFiles = function (filters) {
+    filters = filters || {};
+    var files = [];
+
+    state.documents.forEach(function (d) { files.push(mapDocToFile(d)); });
+    state.entries.forEach(function (e) { files.push(mapEntryToFile(e)); });
+
+    if (filters.categoryId) {
+      files = files.filter(function (f) { return f.categoryId === filters.categoryId; });
+    }
+    if (filters.pinnedOnly) {
+      files = files.filter(function (f) { return f.pinned; });
+    }
+    if (filters.type) {
+      if (filters.type === 'knowledge') {
+        files = files.filter(function (f) { return f.type === 'knowledge' || f.isDoc; });
+      } else {
+        files = files.filter(function (f) { return f.type === filters.type; });
+      }
+    }
+
+    files.sort(function (a, b) {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+    return files;
+  };
+
+  Store.getFile = function (id, isDoc) {
+    if (isDoc === true) {
+      var d = Store.getDocument(id);
+      return d ? mapDocToFile(d) : null;
+    }
+    if (isDoc === false) {
+      var e = Store.getEntry(id);
+      return e ? mapEntryToFile(e) : null;
+    }
+    // Auto-detect
+    var doc = Store.getDocument(id);
+    if (doc) return mapDocToFile(doc);
+    var entry = Store.getEntry(id);
+    if (entry) return mapEntryToFile(entry);
+    return null;
+  };
+
+  /* ---------- Entries ---------- */
   Store.getEntries = function (filters) {
     filters = filters || {};
     var list = state.entries.slice();
@@ -324,19 +447,17 @@
     if (filters.categoryId) {
       list = list.filter(function (e) { return e.categoryId === filters.categoryId; });
     }
-
     if (filters.type) {
       list = list.filter(function (e) { return e.type === filters.type; });
     }
-
     if (filters.search) {
       var query = filters.search.trim();
       list = list.filter(function (e) {
-        return Utils.fuzzyMatch(query, e.title)
-          || Utils.fuzzyMatch(query, e.content)
-          || Utils.fuzzyMatch(query, e.code)
-          || Utils.fuzzyMatch(query, e.notes)
-          || e.tags.some(function (t) { return Utils.fuzzyMatch(query, t); });
+        return UtilsRef.fuzzyMatch(query, e.title)
+          || UtilsRef.fuzzyMatch(query, e.content)
+          || UtilsRef.fuzzyMatch(query, e.code)
+          || UtilsRef.fuzzyMatch(query, e.notes)
+          || e.tags.some(function (t) { return UtilsRef.fuzzyMatch(query, t); });
       });
     }
 
@@ -355,26 +476,28 @@
   Store.addEntry = function (data) {
     var now = Date.now();
     var isKnow = data.type === 'knowledge';
+    var title = String(data.title || '').trim();
+    if (!title) return null;
+
     var entry = {
-      id: Utils.generateId(),
-      type: ['command', 'file', 'folder', 'knowledge'].indexOf(data.type) >= 0 ? data.type : (isKnow ? 'knowledge' : 'command'),
-      title: String(data.title || '').trim(),
+      id: UtilsRef.generateId(),
+      type: ['command', 'file', 'folder', 'knowledge'].indexOf(data.type) >= 0 ? data.type : (isKnow ? 'knowledge' : 'file'),
+      title: title,
+      filename: String(data.filename || UtilsRef.slugifyFilename(title, '.md')).trim(),
       categoryId: data.categoryId || (state.categories[0] ? state.categories[0].id : DEFAULT_CAT_ID),
-      language: String(data.language || 'Linux').trim(),
+      language: String(data.language || 'Markdown').trim(),
       content: String(data.content || '').trim(),
       code: String(data.code || '').trim(),
       notes: String(data.notes || '').trim(),
-      tags: Array.isArray(data.tags) ? data.tags : [],
+      tags: Array.isArray(data.tags) ? data.tags.map(function (t) { return String(t).trim(); }).filter(Boolean) : [],
       pinned: !!data.pinned,
       isKnowledge: isKnow,
       createdAt: now,
       updatedAt: now
     };
-    if (!entry.title) return null;
     state.entries.unshift(entry);
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'INSERT INTO entries (id, type, title, category_id, language, content, code, notes, tags, pinned, is_knowledge, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);',
       args: [
@@ -405,19 +528,25 @@
       entry.type = data.type;
       entry.isKnowledge = data.type === 'knowledge';
     }
-    if (data.title) entry.title = String(data.title).trim();
+    if (data.title !== undefined) {
+      var trimmed = String(data.title).trim();
+      if (!trimmed) return false;
+      entry.title = trimmed;
+    }
+    if (data.filename !== undefined) {
+      entry.filename = String(data.filename).trim() || UtilsRef.slugifyFilename(entry.title, '.md');
+    }
     if (data.categoryId !== undefined) entry.categoryId = data.categoryId;
     if (data.language !== undefined) entry.language = String(data.language).trim();
     if (data.content !== undefined) entry.content = String(data.content).trim();
     if (data.code !== undefined) entry.code = String(data.code).trim();
     if (data.notes !== undefined) entry.notes = String(data.notes).trim();
-    if (Array.isArray(data.tags)) entry.tags = data.tags;
+    if (Array.isArray(data.tags)) entry.tags = data.tags.map(function (t) { return String(t).trim(); }).filter(Boolean);
     if (data.pinned !== undefined) entry.pinned = !!data.pinned;
     entry.updatedAt = Date.now();
 
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'UPDATE entries SET type=?, title=?, category_id=?, language=?, content=?, code=?, notes=?, tags=?, pinned=?, is_knowledge=?, updated_at=? WHERE id=?;',
       args: [
@@ -440,13 +569,11 @@
   };
 
   Store.deleteEntry = function (id) {
-    var idx = -1;
-    state.entries.forEach(function (e, i) { if (e.id === id) idx = i; });
+    var idx = state.entries.findIndex(function (e) { return e.id === id; });
     if (idx < 0) return false;
     state.entries.splice(idx, 1);
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'DELETE FROM entries WHERE id = ?;',
       args: [{ type: 'text', value: id }]
@@ -455,14 +582,98 @@
     return true;
   };
 
-  Store.togglePin = function (id) {
+  /* ---------- Documents ---------- */
+  Store.getDocuments = function () { return state.documents.slice(); };
+
+  Store.getDocument = function (id) {
+    return state.documents.find(function (d) { return d.id === id; }) || null;
+  };
+
+  Store.updateDocument = function (id, data) {
+    var doc = Store.getDocument(id);
+    if (!doc) return false;
+
+    if (data.title !== undefined) {
+      var trimmed = String(data.title).trim();
+      if (!trimmed) return false;
+      doc.title = trimmed;
+    }
+    if (data.filename !== undefined) {
+      doc.filename = String(data.filename).trim() || UtilsRef.slugifyFilename(doc.title, '.md');
+    }
+    if (data.categoryId !== undefined) doc.categoryId = data.categoryId;
+    if (data.notes !== undefined) doc.description = String(data.notes).trim();
+    if (data.description !== undefined) doc.description = String(data.description).trim();
+    if (data.content !== undefined) doc.content = String(data.content).trim();
+    if (Array.isArray(data.tags)) doc.tags = data.tags.map(function (t) { return String(t).trim(); }).filter(Boolean);
+    if (data.pinned !== undefined) doc.pinned = !!data.pinned;
+    doc.updatedAt = Date.now();
+
+    save();
+
+    queryTurso([{
+      sql: 'UPDATE documents SET title=?, description=?, tags=?, content=?, updated_at=? WHERE id=?;',
+      args: [
+        { type: 'text', value: doc.title },
+        { type: 'text', value: doc.description || '' },
+        { type: 'text', value: JSON.stringify(doc.tags) },
+        { type: 'text', value: doc.content },
+        { type: 'integer', value: String(doc.updatedAt) },
+        { type: 'text', value: id }
+      ]
+    }]).catch(function (e) { console.error('Turso updateDocument error:', e); });
+
+    return true;
+  };
+
+  Store.deleteDocument = function (id) {
+    var idx = state.documents.findIndex(function (d) { return d.id === id; });
+    if (idx < 0) return false;
+    state.documents.splice(idx, 1);
+    save();
+
+    queryTurso([{
+      sql: 'DELETE FROM documents WHERE id = ?;',
+      args: [{ type: 'text', value: id }]
+    }]).catch(function (e) { console.error('Turso deleteDocument error:', e); });
+
+    return true;
+  };
+
+  /* ---------- Unified File Save / Pin / Delete / Import / Export ---------- */
+  Store.saveFile = function (data) {
+    if (data.id) {
+      if (data.isDoc || Store.getDocument(data.id)) {
+        return Store.updateDocument(data.id, data) ? Store.getFile(data.id, true) : null;
+      }
+      return Store.updateEntry(data.id, data) ? Store.getFile(data.id, false) : null;
+    }
+    var entry = Store.addEntry(data);
+    return entry ? mapEntryToFile(entry) : null;
+  };
+
+  Store.deleteFile = function (id, isDoc) {
+    if (isDoc || Store.getDocument(id)) {
+      return Store.deleteDocument(id);
+    }
+    return Store.deleteEntry(id);
+  };
+
+  Store.togglePin = function (id, isDoc) {
+    if (isDoc || Store.getDocument(id)) {
+      var doc = Store.getDocument(id);
+      if (!doc) return false;
+      doc.pinned = !doc.pinned;
+      doc.updatedAt = Date.now();
+      save();
+      return doc.pinned;
+    }
     var entry = Store.getEntry(id);
     if (!entry) return false;
     entry.pinned = !entry.pinned;
     entry.updatedAt = Date.now();
     save();
 
-    // Async sync to Turso
     queryTurso([{
       sql: 'UPDATE entries SET pinned = ?, updated_at = ? WHERE id = ?;',
       args: [
@@ -475,117 +686,93 @@
     return entry.pinned;
   };
 
-  /* ---------- Knowledge Items (Long & Complex Documents Only) ---------- */
-  Store.getKnowledgeItems = function (filters) {
-    filters = filters || {};
-    var results = [];
+  Store.exportFileAsMarkdown = function (file) {
+    if (!file) return '';
+    var parts = ['# ' + file.title];
+    var meta = [];
+    if (file.categoryName) meta.push('Thư mục: ' + file.categoryName);
+    if (file.tags && file.tags.length) meta.push('Tags: ' + file.tags.join(', '));
+    if (meta.length) parts.push('> ' + meta.join(' | '));
+    if (file.content) parts.push(file.content);
+    if (file.code) {
+      var lang = (file.language || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      parts.push('```' + lang + '\n' + file.code + '\n```');
+    }
+    if (file.notes && !file.isDoc) {
+      parts.push('## Ghi chú\n' + file.notes);
+    }
+    return parts.join('\n\n') + '\n';
+  };
 
-    // Only long, comprehensive documents from tài liệu/ (SQLi, File Upload, Path Traversal)
-    state.documents.forEach(function (doc) {
-      results.push({
-        id: doc.id,
-        isDoc: true,
-        title: doc.title,
-        categoryId: doc.categoryId || 'pentest',
-        categoryName: Store.getCategoryName(doc.categoryId || 'pentest') || 'Web Pentest',
-        description: doc.description || (doc.content ? doc.content.slice(0, 180) + '...' : ''),
-        content: doc.content,
-        tags: doc.tags,
-        updatedAt: doc.updatedAt
-      });
-    });
+  Store.importMarkdownFile = function (filename, rawText, categoryId) {
+    var text = String(rawText || '').replace(/\r\n/g, '\n').trim();
+    var lines = text.split('\n');
+    var title = String(filename || 'Untitled').replace(/\.(md|txt|markdown)$/i, '').trim();
+    var content = text;
 
-    if (filters.category) {
-      results = results.filter(function (item) {
-        return item.categoryId === filters.category;
-      });
+    if (lines.length && /^#\s+(.+)/.test(lines[0])) {
+      title = lines[0].replace(/^#\s+/, '').trim();
+      content = lines.slice(1).join('\n').trim();
     }
 
+    return Store.saveFile({
+      type: 'knowledge',
+      title: title || 'Ghi chú nhập từ file',
+      filename: UtilsRef.slugifyFilename(filename || title, '.md'),
+      categoryId: categoryId || (state.categories[0] ? state.categories[0].id : DEFAULT_CAT_ID),
+      language: 'Markdown',
+      content: content,
+      code: '',
+      notes: '',
+      tags: ['imported']
+    });
+  };
+
+  /* ---------- Legacy Compat Getters ---------- */
+  Store.getKnowledgeItems = function (filters) {
+    filters = filters || {};
+    var results = state.documents.map(mapDocToFile);
+    if (filters.category) {
+      results = results.filter(function (item) { return item.categoryId === filters.category; });
+    }
     if (filters.search) {
       var q = filters.search.trim();
       results = results.filter(function (item) {
-        return Utils.fuzzyMatch(q, item.title)
-          || Utils.fuzzyMatch(q, item.description)
-          || (item.tags || []).some(function (t) { return Utils.fuzzyMatch(q, t); });
+        return UtilsRef.fuzzyMatch(q, item.title)
+          || UtilsRef.fuzzyMatch(q, item.notes)
+          || UtilsRef.fuzzyMatch(q, item.content)
+          || (item.tags || []).some(function (t) { return UtilsRef.fuzzyMatch(q, t); });
       });
     }
-
     return results;
   };
 
-  /* ---------- Cheat Sheets & Payloads ---------- */
   Store.getCheatSheets = function (filters) {
     filters = filters || {};
     var list = state.entries.filter(function (e) {
       return e.code && e.code.trim().length > 0 && !e.isKnowledge;
     });
-
-    if (filters.tool) {
-      var t = filters.tool.toLowerCase();
-      if (t === 'sqli') {
-        list = list.filter(function (e) { return e.tags.includes('sqli') || e.title.toLowerCase().includes('sql'); });
-      } else if (t === 'upload') {
-        list = list.filter(function (e) { return e.tags.includes('file-upload') || e.title.toLowerCase().includes('upload'); });
-      } else if (t === 'traversal') {
-        list = list.filter(function (e) { return e.tags.includes('path-traversal') || e.tags.includes('lfi') || e.title.toLowerCase().includes('traversal'); });
-      } else if (t === 'xss') {
-        list = list.filter(function (e) { return e.tags.includes('xss'); });
-      } else if (t === 'rce') {
-        list = list.filter(function (e) { return e.tags.includes('command-injection') || e.tags.includes('reverse-shell') || e.tags.includes('rce'); });
-      } else if (t === 'ssrf') {
-        list = list.filter(function (e) { return e.tags.includes('ssrf'); });
-      } else if (t === 'nmap') {
-        list = list.filter(function (e) { return e.tags.includes('nmap'); });
-      } else if (t === 'fuzzing') {
-        list = list.filter(function (e) { return e.tags.includes('ffuf') || e.tags.includes('gobuster'); });
-      } else if (t === 'bruteforce') {
-        list = list.filter(function (e) { return e.tags.includes('hydra') || e.tags.includes('hashcat') || e.tags.includes('password-cracking'); });
-      } else if (t === 'privesc') {
-        list = list.filter(function (e) { return e.tags.includes('privilege-escalation') || e.tags.includes('persistence'); });
-      } else if (t === 'linux') {
-        list = list.filter(function (e) { return e.categoryId === 'linux-system' || e.categoryId === 'linux-file'; });
-      } else if (t === 'wazuh') {
-        list = list.filter(function (e) { return e.categoryId === 'wazuh'; });
-      } else if (t === 'frontend') {
-        list = list.filter(function (e) { return e.categoryId === 'html' || e.categoryId === 'css'; });
-      }
-    }
-
     if (filters.search) {
       var q = filters.search.trim();
       list = list.filter(function (e) {
-        return Utils.fuzzyMatch(q, e.title)
-          || Utils.fuzzyMatch(q, e.code)
-          || Utils.fuzzyMatch(q, e.content)
-          || e.tags.some(function (tag) { return Utils.fuzzyMatch(q, tag); });
+        return UtilsRef.fuzzyMatch(q, e.title)
+          || UtilsRef.fuzzyMatch(q, e.code)
+          || UtilsRef.fuzzyMatch(q, e.content)
+          || e.tags.some(function (tag) { return UtilsRef.fuzzyMatch(q, tag); });
       });
     }
-
-    list.sort(function (a, b) {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return (b.updatedAt || 0) - (a.updatedAt || 0);
-    });
-
     return list;
-  };
-
-  /* ---------- Documents ---------- */
-  Store.getDocuments = function () { return state.documents.slice(); };
-
-  Store.getDocument = function (id) {
-    return state.documents.find(function (d) { return d.id === id; }) || null;
   };
 
   /* ---------- Stats & Export/Reset ---------- */
   Store.getStats = function () {
-    var knowCount = Store.getKnowledgeItems().length;
-    var csCount = Store.getCheatSheets().length;
+    var allFiles = Store.getAllFiles();
     return {
-      total: state.entries.length,
-      knowledge: knowCount,
-      cheatsheets: csCount,
+      total: allFiles.length,
+      entries: state.entries.length,
+      documents: state.documents.length,
       categories: state.categories.length,
-      pinned: state.entries.filter(function (e) { return e.pinned; }).length
+      pinned: allFiles.filter(function (f) { return f.pinned; }).length
     };
   };
 
@@ -596,6 +783,7 @@
   Store.importData = function (jsonStr) {
     try {
       var data = JSON.parse(jsonStr);
+      if (!data || typeof data !== 'object') return false;
       state = normalize(data);
       save();
       return true;
@@ -606,8 +794,8 @@
   };
 
   Store.resetToStandardized = function () {
-    if (window.SEED_DATA) {
-      state = normalize(window.SEED_DATA);
+    if (root.SEED_DATA) {
+      state = normalize(root.SEED_DATA);
       save();
       return true;
     }
@@ -615,9 +803,13 @@
   };
 
   Store.resetData = function () {
-    localStorage.removeItem(STORAGE_KEY);
-    Store.init();
+    var ls = getLocalStorage();
+    if (ls) ls.removeItem(STORAGE_KEY);
+    Store.init({ skipSync: true });
   };
 
-  window.Store = Store;
-})();
+  root.Store = Store;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Store;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

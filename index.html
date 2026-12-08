@@ -3,71 +3,147 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0e14">
-  <meta name="description" content="Cyber Notes — Kho tra cứu kiến thức bảo mật và cheat sheets tổng hợp câu lệnh, payload pentest.">
-  <title>Cyber Notes // Kho Kiến Thức &amp; Cheat Sheets</title>
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="SmartNote — Trình ghi chú đơn giản, nhanh, tìm kiếm kiểu Google & Grep, trình soạn thảo file hoàn chỉnh và AI Agent.">
+  <title>SmartNote — Ghi chú &amp; Tìm kiếm thông minh</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <div class="app-shell" id="appShell">
 
-  <!-- ═══ TOP NAV BAR ═══ -->
-  <header class="navbar" id="topNavbar">
-    <div class="nav-brand" data-action="navigate" data-view="dashboard">
-      <span class="brand-hex">#</span>
-      <span class="brand-text">Cyber Notes</span>
-      <span class="brand-tag">v4.0</span>
+    <!-- ═══ TOP COMMAND BAR ═══ -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <button type="button" class="icon-btn" id="sidebarToggleBtn" data-action="toggle-sidebar" title="Đóng/mở thanh thư mục" aria-label="Đóng mở thư mục">
+          <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+          </svg>
+        </button>
+
+        <button type="button" class="brand-btn" data-action="go-home" title="Về danh sách file">
+          <span class="brand-mark">
+            <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+            </svg>
+          </span>
+          <span class="brand-name">SmartNote</span>
+        </button>
+      </div>
+
+      <!-- Google + Grep Omnibox -->
+      <div class="omnibox-wrap" id="omniboxWrap">
+        <div class="omnibox" id="omnibox">
+          <span class="omnibox-icon" aria-hidden="true">
+            <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+          </span>
+          <input
+            type="text"
+            id="globalSearchInput"
+            class="omnibox-input"
+            placeholder='Tìm kiếm Google & Grep ("cụm từ", -loại_trừ, tag:nmap, /regex/)...'
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Tìm kiếm ghi chú"
+          >
+          <div class="omnibox-controls">
+            <button type="button" class="search-clear-btn hidden" id="searchClearBtn" data-action="clear-search" title="Xóa từ khóa" aria-label="Xóa tìm kiếm">
+              <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+            <button type="button" class="search-mode-btn" id="toggleCaseBtn" data-action="toggle-search-opt" data-opt="caseSensitive" title="Phân biệt hoa/thường (Match Case)">Aa</button>
+            <button type="button" class="search-mode-btn" id="toggleRegexBtn" data-action="toggle-search-opt" data-opt="isRegex" title="Chế độ Regex (Regular Expression)">.*</button>
+            <button type="button" class="search-mode-btn" id="toggleGrepBtn" data-action="toggle-search-opt" data-opt="grepMode" title="Chế độ Grep (tìm chính xác từng dòng)">Grep</button>
+            <button type="button" class="search-mode-btn" id="searchHelpBtn" data-action="toggle-search-help" title="Hướng dẫn cú pháp tìm kiếm">?</button>
+          </div>
+        </div>
+
+        <!-- Search Syntax Popover -->
+        <div class="search-help-popover hidden" id="searchHelpPopover">
+          <div class="popover-title">Cú pháp tìm kiếm Google &amp; Grep</div>
+          <ul class="syntax-list">
+            <li><code>"cụm từ chính xác"</code> — Tìm đúng cụm từ trong nội dung &amp; code</li>
+            <li><code>nmap -udp</code> — Có <code>nmap</code> và loại trừ <code>udp</code></li>
+            <li><code>ffuf OR gobuster</code> — Khớp một trong hai từ khóa</li>
+            <li><code>tag:sqli</code> hoặc <code>folder:pentest</code> — Lọc theo tag / thư mục</li>
+            <li><code>type:command</code> hoặc <code>is:pinned</code> — Lọc theo loại / đã ghim</li>
+            <li><code>/10\.\d+\.\d+/i</code> hoặc bật <code>.*</code> — Tìm bằng biểu thức Regex</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" class="btn btn-primary btn-create-top" data-action="new-file" title="Tạo file ghi chú mới (Ctrl+M)">
+          <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span class="btn-label-hide-xs">File mới</span>
+        </button>
+
+        <button type="button" class="btn btn-ai-toggle" id="aiToggleBtn" data-action="toggle-ai" title="Mở trợ lý AI Agent">
+          <svg class="svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/>
+          </svg>
+          <span class="btn-label-hide-sm">AI Agent</span>
+        </button>
+
+        <button type="button" class="icon-btn" data-action="open-backup-modal" title="Sao lưu &amp; Đồng bộ" aria-label="Sao lưu và Đồng bộ">
+          <svg class="svg-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ═══ WORKSPACE BODY (SIDEBAR + MAIN + AI DRAWER) ═══ -->
+    <div class="workspace-body">
+
+      <!-- Mobile Backdrops -->
+      <div class="drawer-backdrop hidden" id="sidebarBackdrop" data-action="close-sidebars"></div>
+
+      <!-- LEFT SIDEBAR: File Explorer & Folders -->
+      <aside class="sidebar-left" id="sidebarLeft" aria-label="Thư mục và bộ lọc">
+        <div id="sidebarContent"></div>
+      </aside>
+
+      <!-- CENTER MAIN AREA: Search Results / List / Reader / Full Editor -->
+      <main class="main-stage" id="mainStage">
+        <div id="mainContent"></div>
+      </main>
+
+      <!-- RIGHT DRAWER: AI Agent -->
+      <aside class="sidebar-ai" id="sidebarAi" aria-label="Trợ lý AI Agent">
+        <div id="aiPanelContent"></div>
+      </aside>
+
     </div>
 
-    <nav class="nav-menu" id="navMenu">
-      <button class="nav-btn active" data-action="navigate" data-view="dashboard">Dashboard</button>
-      <button class="nav-btn" data-action="navigate" data-view="knowledge">Tra cứu Kiến thức</button>
-      <button class="nav-btn" data-action="navigate" data-view="cheatsheets">Cheat Sheets</button>
-      <button class="nav-btn" data-action="navigate" data-view="entries">Tất cả ghi chú</button>
-      <button class="nav-btn" data-action="navigate" data-view="categories">Danh mục</button>
-      <button class="nav-btn" data-action="navigate" data-view="create">+ Tạo mới</button>
-      <button class="nav-btn" data-action="navigate" data-view="backup">Sao lưu</button>
-    </nav>
+  </div>
 
-    <div class="nav-right">
-      <button class="shortcut-badge desktop-only" title="Bấm phím Ctrl + K để tìm kiếm nhanh">Ctrl + K</button>
-      <button class="mobile-icon-btn mobile-only" data-action="mobile-search" title="Tìm kiếm" aria-label="Tìm kiếm">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-      </button>
-      <button class="hamburger-btn mobile-only" id="navHamburger" data-action="toggle-menu" aria-label="Menu điều hướng" aria-expanded="false">
-        <span class="bar"></span>
-        <span class="bar"></span>
-        <span class="bar"></span>
-      </button>
-    </div>
-  </header>
-  <div class="nav-backdrop" id="navBackdrop" data-action="toggle-menu"></div>
+  <!-- Hidden File Input for Markdown / JSON Import -->
+  <input type="file" id="mdFileInput" accept=".md,.txt,.markdown" multiple hidden>
+  <input type="file" id="jsonImportInput" accept=".json" hidden>
 
-  <!-- ═══ MAIN APP CONTAINER ═══ -->
-  <main class="main-content" id="mainContent">
-    <!-- Rendered dynamically by JavaScript -->
-  </main>
+  <!-- Modal Container -->
+  <div class="modal-overlay hidden" id="modalOverlay" role="dialog" aria-modal="true">
+    <div class="modal-card" id="modalCard"></div>
+  </div>
 
-  <!-- ═══ FOOTER ═══ -->
-  <footer class="site-footer">
-    <div class="footer-wrap">
-      <span>Cyber Notes &amp; Security Cheat Sheet Suite · Lưu trữ cục bộ (Offline First)</span>
-      <span class="footer-badge">BẢN CHUẨN HÓA CÁ NHÂN</span>
-    </div>
-  </footer>
-
+  <!-- Toast Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <!-- Scripts -->
+  <!-- Core Scripts -->
   <script src="js/utils.js"></script>
   <script src="js/seed-data.js"></script>
+  <script src="js/search.js"></script>
   <script src="js/store.js"></script>
   <script src="js/markdown.js"></script>
+  <script src="js/ai-agent.js"></script>
   <script src="js/components.js"></script>
   <script src="js/app.js"></script>
 </body>

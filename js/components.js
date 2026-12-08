@@ -1,525 +1,601 @@
 /* ============================================
-   UI Components — Clean Cyber Notes Interface
-   Minimalist, Functional, No Clutter, No Verbose Subtitles
+   UI Components — SmartNote Blue & White Workspace
+   Pure SVG Icons, Zero Emoji, Zero Gradient
    ============================================ */
-(function () {
+(function (root) {
   'use strict';
 
+  var UtilsRef = root.Utils || (typeof require === 'function' ? require('./utils.js') : null);
+  var SearchRef = root.SearchEngine || (typeof require === 'function' ? require('./search.js') : null);
+  var MarkdownRef = root.Markdown || (typeof require === 'function' ? require('./markdown.js') : null);
+
   var Components = {};
-  var esc = Utils.escapeHtml;
+  var esc = function (s) { return UtilsRef.escapeHtml(s); };
+  var icon = function (name, size) { return UtilsRef.icon(name, size || 16); };
 
   /* ══════════════════════════════════════════
-     HELPER: Render Entry Card
+     1. LEFT SIDEBAR (Explorer & Folders)
      ══════════════════════════════════════════ */
-  function renderEntryCard(entry) {
-    var catName = Store.getCategoryName(entry.categoryId);
-    var pinLabel = entry.pinned ? 'Bỏ ghim' : 'Ghim';
-    var dateStr = Utils.formatDate(entry.updatedAt);
-    var pinnedClass = entry.pinned ? ' pinned' : '';
-    var pinIndicator = entry.pinned ? '<span class="pin-badge">[GHIM]</span> ' : '';
+  Components.renderSidebar = function (container, appState) {
+    var allFiles = Store.getAllFiles();
+    var categories = Store.getCategories();
+    var pinnedCount = allFiles.filter(function (f) { return f.pinned; }).length;
+    var cmdCount = allFiles.filter(function (f) { return f.type === 'command'; }).length;
+    var docCount = allFiles.filter(function (f) { return f.type === 'knowledge' || f.type === 'file' || f.isDoc; }).length;
 
-    var body = '';
-    if (entry.content) {
-      body += '<div class="entry-desc">' + esc(entry.content) + '</div>';
+    var f = appState.filter || 'all';
+    var catFilter = appState.categoryId || '';
+
+    var catCountMap = {};
+    allFiles.forEach(function (file) {
+      catCountMap[file.categoryId] = (catCountMap[file.categoryId] || 0) + 1;
+    });
+
+    var folderHtml = categories.map(function (c) {
+      var active = f === 'folder' && catFilter === c.id ? ' active' : '';
+      var count = catCountMap[c.id] || 0;
+      return '<div class="folder-row">'
+        + '<button type="button" class="nav-item' + active + '" data-action="select-folder" data-id="' + esc(c.id) + '">'
+          + '<span class="nav-item-main">' + icon('folder', 15) + '<span class="nav-item-text">' + esc(c.name) + '</span></span>'
+          + '<span class="nav-count">' + count + '</span>'
+        + '</button>'
+        + '<div class="folder-row-actions">'
+          + '<button type="button" class="tiny-icon-btn" data-action="edit-folder" data-id="' + esc(c.id) + '" title="Đổi tên thư mục">' + icon('edit', 13) + '</button>'
+          + (categories.length > 1 ? '<button type="button" class="tiny-icon-btn danger" data-action="delete-folder" data-id="' + esc(c.id) + '" title="Xóa thư mục">' + icon('trash', 13) + '</button>' : '')
+        + '</div>'
+      + '</div>';
+    }).join('');
+
+    container.innerHTML = ''
+      + '<div class="sidebar-inner">'
+        + '<div>'
+          + '<div class="sidebar-section-head"><span class="sidebar-label">Truy cập nhanh</span></div>'
+          + '<button type="button" class="nav-item' + (f === 'all' ? ' active' : '') + '" data-action="select-filter" data-filter="all">'
+            + '<span class="nav-item-main">' + icon('file-text', 15) + '<span class="nav-item-text">Tất cả file</span></span>'
+            + '<span class="nav-count">' + allFiles.length + '</span>'
+          + '</button>'
+          + '<button type="button" class="nav-item' + (f === 'pinned' ? ' active' : '') + '" data-action="select-filter" data-filter="pinned">'
+            + '<span class="nav-item-main">' + icon('pin', 15) + '<span class="nav-item-text">Đã ghim</span></span>'
+            + '<span class="nav-count">' + pinnedCount + '</span>'
+          + '</button>'
+          + '<button type="button" class="nav-item' + (f === 'command' ? ' active' : '') + '" data-action="select-filter" data-filter="command">'
+            + '<span class="nav-item-main">' + icon('terminal', 15) + '<span class="nav-item-text">Lệnh &amp; Payload</span></span>'
+            + '<span class="nav-count">' + cmdCount + '</span>'
+          + '</button>'
+          + '<button type="button" class="nav-item' + (f === 'knowledge' ? ' active' : '') + '" data-action="select-filter" data-filter="knowledge">'
+            + '<span class="nav-item-main">' + icon('file', 15) + '<span class="nav-item-text">Tài liệu &amp; Ghi chú</span></span>'
+            + '<span class="nav-count">' + docCount + '</span>'
+          + '</button>'
+        + '</div>'
+
+        + '<div>'
+          + '<div class="sidebar-section-head">'
+            + '<span class="sidebar-label">Thư mục</span>'
+            + '<button type="button" class="tiny-icon-btn" data-action="new-folder" title="Tạo thư mục mới">' + icon('folder-plus', 15) + '</button>'
+          + '</div>'
+          + '<div class="folder-list">' + folderHtml + '</div>'
+        + '</div>'
+
+        + '<div class="sidebar-footer">'
+          + '<button type="button" class="btn btn-soft btn-sm" data-action="trigger-md-import">' + icon('upload', 14) + '<span>Nhập file .md / .txt</span></button>'
+          + '<button type="button" class="btn btn-sm" data-action="open-backup-modal">' + icon('database', 14) + '<span>Sao lưu &amp; Đồng bộ</span></button>'
+        + '</div>'
+      + '</div>';
+  };
+
+  /* ══════════════════════════════════════════
+     2. FILE LIST + QUICK NOTE + GREP RESULTS
+     ══════════════════════════════════════════ */
+  Components.renderFileList = function (container, appState, searchPayload) {
+    var categories = Store.getCategories();
+    var results = searchPayload.results || [];
+    var searchError = searchPayload.error;
+    var hasQuery = !!(appState.searchQuery && appState.searchQuery.trim());
+
+    // View heading
+    var heading = 'Tất cả ghi chú';
+    if (hasQuery) heading = 'Kết quả tìm kiếm';
+    else if (appState.filter === 'pinned') heading = 'Ghi chú đã ghim';
+    else if (appState.filter === 'command') heading = 'Lệnh & Payload';
+    else if (appState.filter === 'knowledge') heading = 'Tài liệu & Ghi chú';
+    else if (appState.filter === 'folder' && appState.categoryId) {
+      heading = Store.getCategoryName(appState.categoryId);
     }
-    if (entry.code) {
-      body += '<div class="code-box">'
-        + '<button class="copy-btn" data-action="copy" data-code="' + esc(entry.code) + '">Sao chép</button>'
-        + '<pre><code>' + esc(entry.code) + '</code></pre>'
+
+    var totalLineHits = 0;
+    results.forEach(function (r) { totalLineHits += (r.totalLineHits || 0); });
+
+    var defaultCat = appState.categoryId || (categories[0] ? categories[0].id : 'default');
+    var catOpts = categories.map(function (c) {
+      var sel = c.id === defaultCat ? ' selected' : '';
+      return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.name) + '</option>';
+    }).join('');
+
+    var quickNoteHtml = ''
+      + '<div class="quick-note-box">'
+        + '<div class="quick-note-head">'
+          + '<span class="quick-note-label">' + icon('edit', 14) + '<span>Ghi chú nhanh (lưu thành file)</span></span>'
+          + '<button type="button" class="btn btn-ghost btn-sm" data-action="expand-quick-note">' + icon('columns', 13) + '<span>Mở trình soạn đầy đủ</span></button>'
+        + '</div>'
+        + '<textarea id="quickNoteInput" class="quick-note-textarea" placeholder="Nhập nhanh nội dung, dòng đầu tiên sẽ là tên file... (Ctrl+Enter để lưu ngay)"></textarea>'
+        + '<div class="quick-note-foot">'
+          + '<div class="quick-note-meta">'
+            + '<select id="quickNoteFolder" class="compact-select" aria-label="Chọn thư mục">' + catOpts + '</select>'
+            + '<select id="quickNoteType" class="compact-select" aria-label="Loại ghi chú">'
+              + '<option value="knowledge">Tài liệu / Ghi chú</option>'
+              + '<option value="command">Lệnh / Payload</option>'
+              + '<option value="file">File cấu hình</option>'
+            + '</select>'
+          + '</div>'
+          + '<div class="quick-note-actions">'
+            + '<button type="button" class="btn btn-soft btn-sm" data-action="ai-from-quick">' + icon('sparkles', 13) + '<span>AI định dạng</span></button>'
+            + '<button type="button" class="btn btn-primary btn-sm" data-action="save-quick-note">' + icon('save', 13) + '<span>Lưu thành file</span></button>'
+          + '</div>'
+        + '</div>'
+      + '</div>';
+
+    var errorHtml = searchError
+      ? '<div class="regex-error-banner">' + icon('zap', 15) + '<span>' + esc(searchError) + '</span></div>'
+      : '';
+
+    var cardsHtml = '';
+    if (!results.length && !searchError) {
+      cardsHtml = '<div class="empty-box">'
+        + icon('search', 28)
+        + '<p>' + (hasQuery ? 'Không tìm thấy file nào khớp với "' + esc(appState.searchQuery) + '".' : 'Chưa có file ghi chú nào trong mục này.') + '</p>'
+        + '<button type="button" class="btn btn-primary btn-sm" data-action="new-file">' + icon('plus', 14) + '<span>Tạo file mới</span></button>'
+        + '</div>';
+    } else {
+      cardsHtml = results.map(function (hit) {
+        var file = hit.file;
+        var titleHtml = hit.titleRanges && hit.titleRanges.length
+          ? SearchRef.highlightRanges(file.title, hit.titleRanges)
+          : esc(file.title);
+
+        var fileIconName = file.type === 'command' ? 'terminal' : (file.isDoc ? 'file-text' : 'file');
+        var excerptRaw = file.content || file.code || file.notes || '';
+        var excerpt = excerptRaw.replace(/[#`>*_\-|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 170);
+
+        var grepHtml = '';
+        if (hasQuery && hit.lineMatches && hit.lineMatches.length) {
+          var linesHtml = hit.lineMatches.map(function (lm) {
+            var secLabel = lm.section === 'code' ? 'CODE' : (lm.section === 'notes' ? 'NOTE' : 'TEXT');
+            return '<button type="button" class="grep-line-btn" data-action="open-file" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '">'
+              + '<span class="grep-ln">L' + lm.lineNum + '</span>'
+              + '<span class="grep-sec">' + secLabel + '</span>'
+              + '<span class="grep-text">' + SearchRef.formatLineSnippet(lm.text, lm.ranges, 150) + '</span>'
+            + '</button>';
+          }).join('');
+          var extraCount = (hit.totalLineHits || 0) - hit.lineMatches.length;
+          var moreNote = extraCount > 0 ? '<div class="grep-more-note">+ ' + extraCount + ' vị trí khớp khác trong file</div>' : '';
+          grepHtml = '<div class="grep-matches">' + linesHtml + moreNote + '</div>';
+        }
+
+        var tagsHtml = (file.tags || []).slice(0, 4).map(function (t) {
+          return '<span class="badge-tag">' + esc(t) + '</span>';
+        }).join('');
+
+        return '<article class="file-card' + (file.pinned ? ' is-pinned' : '') + '">'
+          + '<div class="file-card-top">'
+            + '<div class="file-card-main" data-action="open-file" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '">'
+              + '<div class="file-title-row">'
+                + '<span class="file-type-icon">' + icon(fileIconName, 16) + '</span>'
+                + '<span class="file-title">' + titleHtml + '</span>'
+                + '<span class="file-ext-name">' + esc(file.filename) + '</span>'
+                + (hit.isFuzzy ? '<span class="badge-tag">Gần đúng</span>' : '')
+              + '</div>'
+              + (!grepHtml && excerpt ? '<p class="file-excerpt">' + esc(excerpt) + '</p>' : '')
+            + '</div>'
+            + '<div class="file-card-actions">'
+              + '<button type="button" class="tiny-icon-btn' + (file.pinned ? ' active' : '') + '" data-action="pin-file" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '" title="' + (file.pinned ? 'Bỏ ghim' : 'Ghim') + '">' + icon('pin', 14) + '</button>'
+              + '<button type="button" class="tiny-icon-btn" data-action="edit-file" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '" title="Sửa file">' + icon('edit', 14) + '</button>'
+              + '<button type="button" class="tiny-icon-btn" data-action="download-md" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '" title="Tải xuống .md">' + icon('download', 14) + '</button>'
+              + '<button type="button" class="tiny-icon-btn danger" data-action="delete-file" data-id="' + esc(file.id) + '" data-doc="' + (file.isDoc ? '1' : '0') + '" title="Xóa file">' + icon('trash', 14) + '</button>'
+            + '</div>'
+          + '</div>'
+          + grepHtml
+          + '<div class="file-card-foot">'
+            + '<div class="tag-row">'
+              + (file.pinned ? '<span class="badge-pin">Ghim</span>' : '')
+              + '<span class="badge-folder">' + esc(file.categoryName) + '</span>'
+              + tagsHtml
+            + '</div>'
+            + '<span class="file-date">' + UtilsRef.formatRelativeTime(file.updatedAt) + '</span>'
+          + '</div>'
+        + '</article>';
+      }).join('');
+    }
+
+    var metaText = hasQuery
+      ? results.length + ' file' + (totalLineHits ? ' · ' + totalLineHits + ' dòng khớp' : '')
+      : results.length + ' file';
+
+    container.innerHTML = ''
+      + '<div class="stage-wrap">'
+        + quickNoteHtml
+        + '<div class="list-header-bar">'
+          + '<div class="list-title-group">'
+            + '<h1 class="view-heading">' + esc(heading) + '</h1>'
+            + '<span class="result-meta">' + metaText + '</span>'
+          + '</div>'
+          + '<div class="list-controls">'
+            + '<select id="listSortSelect" class="compact-select" aria-label="Sắp xếp">'
+              + '<option value="smart"' + (appState.sort === 'smart' ? ' selected' : '') + '>Liên quan / Ghim</option>'
+              + '<option value="recent"' + (appState.sort === 'recent' ? ' selected' : '') + '>Mới cập nhật</option>'
+              + '<option value="name"' + (appState.sort === 'name' ? ' selected' : '') + '>Tên file A-Z</option>'
+            + '</select>'
+          + '</div>'
+        + '</div>'
+        + errorHtml
+        + '<div class="file-list">' + cardsHtml + '</div>'
+      + '</div>';
+  };
+
+  /* ══════════════════════════════════════════
+     3. COMPLETE FILE EDITOR & READER
+     ══════════════════════════════════════════ */
+  Components.renderFileEditor = function (container, appState) {
+    var file = appState.editingFile;
+    if (!file) return;
+
+    var mode = appState.editorMode || 'read'; // 'read' | 'split' | 'edit'
+    var categories = Store.getCategories();
+    var catOpts = categories.map(function (c) {
+      var sel = c.id === file.categoryId ? ' selected' : '';
+      return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.name) + '</option>';
+    }).join('');
+
+    var tagsStr = (file.tags || []).join(', ');
+    var isEditing = mode === 'edit' || mode === 'split';
+    var hasExtraCode = !!(file.code && file.code.trim()) || !!(file.notes && file.notes.trim()) || appState.showExtraCode;
+
+    var headerHtml = ''
+      + '<div class="editor-header-bar">'
+        + '<div class="editor-nav-left">'
+          + '<button type="button" class="btn btn-ghost btn-sm" data-action="back-to-list">' + icon('arrow-left', 15) + '<span>Danh sách</span></button>'
+          + '<span class="editor-filename-pill" id="edFilenameBadge">' + esc(file.filename || 'untitled.md') + '</span>'
+        + '</div>'
+
+        + '<div class="mode-segmented" role="tablist">'
+          + '<button type="button" class="mode-seg-btn' + (mode === 'read' ? ' active' : '') + '" data-action="set-editor-mode" data-mode="read">' + icon('eye', 14) + '<span>Đọc</span></button>'
+          + '<button type="button" class="mode-seg-btn' + (mode === 'split' ? ' active' : '') + '" data-action="set-editor-mode" data-mode="split">' + icon('columns', 14) + '<span>Chia đôi</span></button>'
+          + '<button type="button" class="mode-seg-btn' + (mode === 'edit' ? ' active' : '') + '" data-action="set-editor-mode" data-mode="edit">' + icon('edit', 14) + '<span>Soạn</span></button>'
+        + '</div>'
+
+        + '<div class="editor-header-actions">'
+          + (isEditing ? '<span class="save-status' + (appState.isDirty ? ' dirty' : ' saved') + '" id="edSaveStatus">' + (appState.isDirty ? 'Chưa lưu' : 'Đã lưu') + '</span>' : '')
+          + (isEditing ? '<button type="button" class="btn btn-primary btn-sm" data-action="save-editor">' + icon('save', 14) + '<span>Lưu</span></button>' : '')
+          + '<button type="button" class="icon-btn' + (file.pinned ? ' active' : '') + '" data-action="pin-active-file" title="' + (file.pinned ? 'Bỏ ghim' : 'Ghim') + '">' + icon('pin', 15) + '</button>'
+          + '<button type="button" class="icon-btn" data-action="download-active-md" title="Tải xuống file .md">' + icon('download', 15) + '</button>'
+          + '<button type="button" class="btn btn-soft btn-sm" data-action="ask-ai-active">' + icon('sparkles', 14) + '<span>Phân tích AI</span></button>'
+          + (file.id ? '<button type="button" class="icon-btn btn-danger-ghost" data-action="delete-active-file" title="Xóa file">' + icon('trash', 15) + '</button>' : '')
+        + '</div>'
+      + '</div>';
+
+    var metaBarHtml = '';
+    var toolbarHtml = '';
+    if (isEditing) {
+      metaBarHtml = ''
+        + '<div class="editor-meta-bar">'
+          + '<input type="text" id="edTitle" class="editor-title-input" placeholder="Tiêu đề file ghi chú..." value="' + esc(file.title) + '">'
+          + '<div class="editor-meta-grid">'
+            + '<label class="meta-field"><span>File:</span><input type="text" id="edFilename" class="input-inline" style="width:170px;font-family:var(--font-mono);" value="' + esc(file.filename || '') + '" placeholder="ten-file.md"></label>'
+            + '<label class="meta-field"><span>Thư mục:</span><select id="edCategory" class="input-inline">' + catOpts + '</select></label>'
+            + '<label class="meta-field"><span>Loại:</span><select id="edType" class="input-inline">'
+              + '<option value="knowledge"' + (file.type === 'knowledge' || file.isDoc ? ' selected' : '') + '>Tài liệu / Ghi chú</option>'
+              + '<option value="command"' + (file.type === 'command' ? ' selected' : '') + '>Lệnh / Payload</option>'
+              + '<option value="file"' + (file.type === 'file' ? ' selected' : '') + '>File cấu hình</option>'
+            + '</select></label>'
+            + '<label class="meta-field" style="flex:1;min-width:180px;"><span>Tags:</span><input type="text" id="edTags" class="input-inline" style="flex:1;min-width:120px;" value="' + esc(tagsStr) + '" placeholder="linux, nmap, note..."></label>'
+            + (!hasExtraCode ? '<button type="button" class="btn btn-ghost btn-sm" data-action="toggle-extra-code">' + icon('code', 14) + '<span>+ Khối code riêng</span></button>' : '')
+          + '</div>'
+        + '</div>';
+
+      toolbarHtml = ''
+        + '<div class="editor-toolbar" role="toolbar" aria-label="Công cụ định dạng">'
+          + '<button type="button" class="tb-btn" data-action="ed-undo" title="Hoàn tác (Ctrl+Z)">' + icon('undo', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-redo" title="Làm lại (Ctrl+Y)">' + icon('redo', 14) + '</button>'
+          + '<span class="tb-sep"></span>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="bold" title="In đậm (Ctrl+B)">' + icon('bold', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="italic" title="In nghiêng (Ctrl+I)">' + icon('italic', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="strike" title="Gạch ngang">' + icon('strikethrough', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="inline-code" title="Mã nội dòng (Ctrl+E)">' + icon('code', 14) + '</button>'
+          + '<span class="tb-sep"></span>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="h1" title="Tiêu đề 1">H1</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="h2" title="Tiêu đề 2">H2</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="h3" title="Tiêu đề 3">H3</button>'
+          + '<span class="tb-sep"></span>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="ul" title="Danh sách chấm">' + icon('list', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="ol" title="Danh sách số">' + icon('list-ordered', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="check" title="Danh sách công việc">' + icon('check-square', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="quote" title="Trích dẫn">' + icon('quote', 14) + '</button>'
+          + '<span class="tb-sep"></span>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="codeblock" title="Khối code">' + icon('terminal', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="table" title="Chèn bảng">' + icon('table', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="link" title="Chèn liên kết">' + icon('link', 14) + '</button>'
+          + '<button type="button" class="tb-btn" data-action="ed-fmt" data-fmt="hr" title="Đường kẻ ngang">' + icon('minus', 14) + '</button>'
         + '</div>';
     }
-    if (entry.notes) {
-      body += '<div class="entry-notes"><b>Ghi chú:</b> ' + esc(entry.notes) + '</div>';
+
+    var workspaceHtml = '';
+    if (mode === 'read') {
+      workspaceHtml = '<div class="editor-workspace mode-read">'
+        + '<div class="editor-preview-pane reader-standalone">'
+          + Components.renderFileReaderHtml(file)
+        + '</div>'
+      + '</div>';
+    } else if (mode === 'edit') {
+      workspaceHtml = '<div class="editor-workspace mode-edit">'
+        + renderInputPaneHtml(file, hasExtraCode)
+      + '</div>';
+    } else {
+      workspaceHtml = '<div class="editor-workspace mode-split">'
+        + renderInputPaneHtml(file, hasExtraCode)
+        + '<div class="editor-preview-pane" id="edPreviewPane">' + Components.renderFileReaderHtml(file, true) + '</div>'
+      + '</div>';
     }
 
-    return '<details class="card entry-card' + pinnedClass + '" data-id="' + esc(entry.id) + '">'
-      + '<summary class="card-summary">'
-        + '<div class="card-title-wrap">'
-          + pinIndicator
-          + '<span class="card-title">' + esc(entry.title) + '</span>'
-          + '<span class="tag-badge">' + esc(catName) + '</span>'
+    var textStats = computeStats(file);
+    var statusBarHtml = isEditing
+      ? '<div class="editor-statusbar" id="edStatusBar">'
+          + '<span id="edWordStats">' + textStats.lines + ' dòng · ' + textStats.words + ' từ · ' + textStats.chars + ' ký tự</span>'
+          + '<span>Tab thụt lề · Ctrl+S lưu file · Markdown</span>'
         + '</div>'
-        + '<div class="card-actions">'
-          + '<button class="btn btn-sm btn-ghost" data-action="pin" data-id="' + esc(entry.id) + '">' + pinLabel + '</button>'
-          + '<button class="btn btn-sm btn-secondary" data-action="edit" data-id="' + esc(entry.id) + '">Sửa</button>'
-          + '<button class="btn btn-sm btn-ghost" data-action="delete" data-id="' + esc(entry.id) + '">Xóa</button>'
+      : '';
+
+    container.innerHTML = '<div class="editor-shell">'
+      + headerHtml
+      + metaBarHtml
+      + toolbarHtml
+      + workspaceHtml
+      + statusBarHtml
+    + '</div>';
+  };
+
+  function renderInputPaneHtml(file, hasExtraCode) {
+    var extraHtml = hasExtraCode
+      ? '<div class="editor-extra-fields">'
+          + '<div>'
+            + '<label class="extra-field-label" for="edCode">Khối lệnh / Code đính kèm (' + esc(file.language || 'Code') + ')</label>'
+            + '<textarea id="edCode" class="code-input-area" placeholder="Nhập câu lệnh, payload hoặc snippet code...">' + esc(file.code || '') + '</textarea>'
+          + '</div>'
+          + '<div>'
+            + '<label class="extra-field-label" for="edNotes">Ghi chú bổ sung / Cờ tham số</label>'
+            + '<textarea id="edNotes" class="notes-input-area" placeholder="Giải thích tham số hoặc lưu ý...">' + esc(file.notes || '') + '</textarea>'
+          + '</div>'
         + '</div>'
-      + '</summary>'
-      + '<div class="card-body">'
-        + body
-        + '<div class="card-date">Cập nhật: ' + dateStr + '</div>'
-      + '</div>'
-    + '</details>';
+      : '';
+
+    return '<div class="editor-input-pane">'
+      + '<textarea id="edContent" class="md-editor-textarea" placeholder="Bắt đầu viết ghi chú bằng Markdown...">' + esc(file.content || '') + '</textarea>'
+      + extraHtml
+    + '</div>';
   }
 
-  /* ══════════════════════════════════════════
-     VIEW 1: Dashboard
-     Minimalist Clean Layout
-     ══════════════════════════════════════════ */
-  Components.renderDashboard = function (container) {
-    var stats = Store.getStats();
-    var allEntries = Store.getEntries();
-    var pinned = allEntries.filter(function (e) { return e.pinned; }).slice(0, 6);
-    var recent = allEntries.slice(0, 8);
+  Components.renderFileReaderHtml = function (file, isPreview) {
+    var catName = file.categoryName || Store.getCategoryName(file.categoryId);
+    var tagsHtml = (file.tags || []).map(function (t) {
+      return '<span class="badge-tag">' + esc(t) + '</span>';
+    }).join('');
 
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<div class="dashboard-topbar">'
-          + '<h1 class="main-heading">Tổng Quan</h1>'
-          + '<button class="btn btn-primary" data-action="navigate" data-view="create">+ Thêm ghi chú</button>'
+    var header = isPreview ? '' : (
+      '<h1 class="reader-section-title">' + esc(file.title || 'Chưa đặt tiêu đề') + '</h1>'
+      + '<div class="reader-meta-strip">'
+        + '<span class="badge-folder">' + esc(catName) + '</span>'
+        + tagsHtml
+        + (file.updatedAt ? '<span class="file-date">Cập nhật: ' + UtilsRef.formatDate(file.updatedAt) + '</span>' : '')
+      + '</div>'
+    );
+
+    var mdHtml = file.content ? '<div class="md-body">' + MarkdownRef.render(file.content) + '</div>' : '';
+
+    var codeHtml = '';
+    if (file.code && file.code.trim()) {
+      codeHtml = '<div class="reader-code-card">'
+        + '<div class="reader-code-head">'
+          + '<span>' + esc(file.language || 'Code') + '</span>'
+          + '<button type="button" class="md-copy-btn" data-action="copy" data-code="' + esc(file.code) + '">' + icon('copy', 13) + '<span>Sao chép</span></button>'
         + '</div>'
-
-        + '<!-- STATS STRIP -->'
-        + '<div class="stats-row">'
-          + '<div class="stat-card" data-action="navigate" data-view="cheatsheets">'
-            + '<div class="stat-num">' + stats.cheatsheets + '</div>'
-            + '<div class="stat-label">Cheat Sheets &amp; Payloads</div>'
-          + '</div>'
-          + '<div class="stat-card" data-action="navigate" data-view="knowledge">'
-            + '<div class="stat-num">' + stats.knowledge + '</div>'
-            + '<div class="stat-label">Tài Liệu Chuyên Sâu</div>'
-          + '</div>'
-          + '<div class="stat-card" data-action="navigate" data-view="entries">'
-            + '<div class="stat-num">' + stats.total + '</div>'
-            + '<div class="stat-label">Tổng Số Ghi Chú</div>'
-          + '</div>'
-          + '<div class="stat-card" data-action="navigate" data-view="categories">'
-            + '<div class="stat-num">' + stats.categories + '</div>'
-            + '<div class="stat-label">Chuyên Mục Chính</div>'
-          + '</div>'
-        + '</div>';
-
-    if (pinned.length) {
-      html += '<div class="section-header-row">'
-        + '<h2 class="section-title">Mục Đã Ghim Ưu Tiên</h2>'
-        + '<span class="section-meta">' + pinned.length + ' mục</span>'
-        + '</div>'
-        + '<div class="entry-list">' + pinned.map(renderEntryCard).join('') + '</div>';
-    }
-
-    if (recent.length) {
-      html += '<div class="section-header-row" style="margin-top:2.2rem;">'
-        + '<h2 class="section-title">Ghi Chú Cập Nhật Gần Đây</h2>'
-        + '<span class="section-meta"><a href="#" data-action="navigate" data-view="entries" style="color:var(--cyan);">Xem tất cả &rarr;</a></span>'
-        + '</div>'
-        + '<div class="entry-list">' + recent.map(renderEntryCard).join('') + '</div>';
-    }
-
-    html += '</div>';
-    container.innerHTML = html;
-  };
-
-  /* ══════════════════════════════════════════
-     VIEW 2: Knowledge Base (Tài liệu chuyên sâu)
-     ══════════════════════════════════════════ */
-  Components.renderKnowledge = function (container, filters) {
-    filters = filters || {};
-    var activeCategory = filters.category || '';
-    var items = Store.getKnowledgeItems(filters);
-
-    var allDocs = Store.getKnowledgeItems();
-    var catMap = {};
-    allDocs.forEach(function (doc) {
-      catMap[doc.categoryId] = doc.categoryName || 'Web Pentest';
-    });
-    var catKeys = Object.keys(catMap);
-    var pillsHtml = '';
-    if (catKeys.length > 1) {
-      var pills = [{ id: '', label: 'Tất cả (' + allDocs.length + ')' }];
-      catKeys.forEach(function (k) {
-        pills.push({ id: k, label: catMap[k] });
-      });
-      pillsHtml = '<div class="filter-pills-wrap"><div class="filter-pills" style="margin-bottom:.2rem;">' + pills.map(function (p) {
-        var act = activeCategory === p.id ? ' active' : '';
-        return '<button class="pill-btn' + act + '" data-action="know-filter" data-cat="' + p.id + '">' + p.label + '</button>';
-      }).join('') + '</div></div>';
-    }
-
-    var cardsHtml = '';
-    if (!items.length) {
-      cardsHtml = '<div class="empty-box">Không tìm thấy tài liệu phù hợp.</div>';
-    } else {
-      cardsHtml = items.map(function (item) {
-        var excerpt = item.description || (item.content ? item.content.slice(0, 160) : '') + '...';
-        excerpt = excerpt.replace(/[#`>*_\-|]/g, '').replace(/\s+/g, ' ');
-        var tagHtml = (item.tags || []).slice(0, 4).map(function (t) {
-          return '<span class="tag-badge">' + esc(t) + '</span>';
-        }).join('');
-
-        return '<div class="card know-card" data-action="know-view" data-id="' + esc(item.id) + '" data-is-doc="' + (item.isDoc ? '1' : '0') + '">'
-          + '<div class="card-head">'
-            + '<h3 class="card-title-text">' + esc(item.title) + '</h3>'
-            + '<span class="badge-cat">' + esc(item.categoryName) + '</span>'
-          + '</div>'
-          + '<p class="card-excerpt">' + esc(excerpt) + '</p>'
-          + '<div class="card-foot">'
-            + '<div class="tag-wrap">' + tagHtml + '</div>'
-            + '<span class="read-more">Đọc chi tiết &rarr;</span>'
-          + '</div>'
-        + '</div>';
-      }).join('');
-    }
-
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">Tài Liệu Chuyên Sâu</h1>'
-        + '</div>'
-
-        + pillsHtml
-
-        + '<div class="search-wrap" style="margin-bottom:1.5rem;">'
-          + '<input type="text" id="knowSearchInput" class="input" placeholder="Tìm kiếm trong tài liệu..." value="' + esc(filters.search || '') + '">'
-        + '</div>'
-
-        + '<div class="know-grid">' + cardsHtml + '</div>'
+        + '<pre class="reader-code-pre"><code>' + esc(file.code) + '</code></pre>'
       + '</div>';
+    }
 
-    container.innerHTML = html;
+    var notesHtml = '';
+    if (file.notes && file.notes.trim() && !file.isDoc) {
+      notesHtml = '<div class="reader-notes-box"><strong>Ghi chú:</strong> ' + esc(file.notes) + '</div>';
+    }
+
+    if (!mdHtml && !codeHtml && !notesHtml) {
+      mdHtml = '<p style="color:var(--text-muted);font-style:italic;">File hiện đang trống. Chuyển sang chế độ Soạn để thêm nội dung.</p>';
+    }
+
+    return header + mdHtml + codeHtml + notesHtml;
   };
 
+  function computeStats(file) {
+    var all = [file.content || '', file.code || '', file.notes || ''].filter(Boolean).join('\n');
+    var lines = all ? all.split('\n').length : 0;
+    var words = all.trim() ? all.trim().split(/\s+/).length : 0;
+    var chars = all.length;
+    return { lines: lines, words: words, chars: chars };
+  }
+  Components.computeStats = computeStats;
+
   /* ══════════════════════════════════════════
-     VIEW 3: Knowledge Article Detail View
+     4. AI AGENT PANEL
      ══════════════════════════════════════════ */
-  Components.renderKnowledgeDetail = function (container, id, isDoc) {
-    var item = null;
-    if (isDoc) {
-      item = Store.getDocument(id);
-    } else {
-      var entry = Store.getEntry(id);
-      if (entry) {
-        item = {
-          title: entry.title,
-          categoryName: Store.getCategoryName(entry.categoryId),
-          tags: entry.tags,
-          content: (entry.content ? entry.content + '\n\n' : '')
-            + (entry.code ? '```' + (entry.language || '') + '\n' + entry.code + '\n```\n\n' : '')
-            + (entry.notes ? '> **Ghi chú quan trọng:**\n> ' + entry.notes : ''),
-          updatedAt: entry.updatedAt
-        };
+  Components.renderAIPanel = function (container, appState) {
+    var cfg = AIAgent.getConfig();
+    var modeLabel = cfg.provider === 'gemini' && cfg.apiKey ? 'Gemini' : (cfg.provider === 'openai' && cfg.apiKey ? 'OpenAI' : 'Local Smart');
+    var activeFile = appState.editingFile && appState.view === 'editor' ? appState.editingFile : null;
+
+    var contextHtml = activeFile
+      ? '<div class="ai-context-bar">'
+          + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + icon('file-text', 13) + ' Đang gắn: <strong>' + esc(activeFile.filename) + '</strong></span>'
+        + '</div>'
+      : '';
+
+    var msgs = appState.aiMessages || [];
+    var msgsHtml = msgs.map(function (m, idx) {
+      if (m.role === 'user') {
+        return '<div class="ai-msg ai-msg-user"><div class="ai-bubble">' + esc(m.text) + '</div></div>';
       }
-    }
 
-    if (!item) {
-      container.innerHTML = '<div class="page-wrap"><div class="empty-box">Không tìm thấy nội dung.</div></div>';
-      return;
-    }
-
-    var tagsHtml = (item.tags || []).map(function (t) {
-      return '<span class="tag-badge">' + esc(t) + '</span>';
-    }).join('');
-
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<button class="back-link" data-action="navigate" data-view="knowledge">&larr; Quay lại danh sách tài liệu</button>'
-        + '<div class="article-box">'
-          + '<div class="article-header">'
-            + '<h1 class="article-title">' + esc(item.title) + '</h1>'
-            + (item.categoryName ? '<div class="tag-wrap" style="margin-top:.6rem;"><span class="badge-cat">' + esc(item.categoryName) + '</span>' + tagsHtml + '</div>' : '')
-            + '<div class="article-date">Cập nhật: ' + Utils.formatDate(item.updatedAt) + '</div>'
+      var draftHtml = '';
+      if (m.draftFile) {
+        draftHtml = '<div class="ai-draft-card">'
+          + '<div class="ai-draft-head">' + icon('file-plus', 14) + ' ' + esc(m.draftFile.filename) + '</div>'
+          + '<div style="font-size:.8rem;color:var(--text-secondary);">' + esc(m.draftFile.title) + '</div>'
+          + '<div class="ai-msg-actions">'
+            + '<button type="button" class="btn btn-primary btn-sm" data-action="ai-save-draft" data-msg-idx="' + idx + '">' + icon('save', 13) + '<span>Lưu thành file</span></button>'
+            + '<button type="button" class="btn btn-soft btn-sm" data-action="ai-edit-draft" data-msg-idx="' + idx + '">' + icon('edit', 13) + '<span>Mở trình soạn</span></button>'
           + '</div>'
-          + '<div class="md-body">' + Markdown.render(item.content) + '</div>'
-        + '</div>'
-      + '</div>';
-
-    container.innerHTML = html;
-  };
-
-  /* ══════════════════════════════════════════
-     VIEW 4: Cheat Sheets
-     ══════════════════════════════════════════ */
-  Components.renderCheatSheets = function (container, filters) {
-    filters = filters || {};
-    var activeTool = filters.tool || '';
-    var items = Store.getCheatSheets(filters);
-
-    var pills = [
-      { id: '', label: 'Tất cả' },
-      { id: 'sqli', label: 'SQL Injection' },
-      { id: 'upload', label: 'File Upload Bypass' },
-      { id: 'traversal', label: 'Path Traversal & LFI' },
-      { id: 'xss', label: 'XSS Payloads' },
-      { id: 'rce', label: 'Command Injection & Shells' },
-      { id: 'ssrf', label: 'SSRF Payloads' },
-      { id: 'nmap', label: 'Nmap & Scanning' },
-      { id: 'fuzzing', label: 'Web Fuzzing (ffuf/gobuster)' },
-      { id: 'bruteforce', label: 'Password Cracking (hydra/hashcat)' },
-      { id: 'privesc', label: 'Privilege Escalation' },
-      { id: 'linux', label: 'Linux SysAdmin' },
-      { id: 'wazuh', label: 'Wazuh CLI & API' },
-      { id: 'frontend', label: 'HTML & CSS' }
-    ];
-
-    var pillsHtml = pills.map(function (p) {
-      var act = activeTool === p.id ? ' active' : '';
-      return '<button class="pill-btn' + act + '" data-action="cs-tool-filter" data-tool="' + p.id + '">' + p.label + '</button>';
-    }).join('');
-
-    var cardsHtml = '';
-    if (!items.length) {
-      cardsHtml = '<div class="empty-box">Không tìm thấy lệnh hoặc payload phù hợp.</div>';
-    } else {
-      cardsHtml = items.map(function (item) {
-        var catName = Store.getCategoryName(item.categoryId);
-        var tagsHtml = (item.tags || []).map(function (t) {
-          return '<span class="tag-badge">' + esc(t) + '</span>';
-        }).join('');
-
-        return '<div class="cs-item-card">'
-          + '<div class="cs-item-head">'
-            + '<div class="cs-item-title-wrap">'
-              + '<h3 class="cs-item-title">' + esc(item.title) + '</h3>'
-              + '<span class="badge-lang">' + esc(item.language || catName) + '</span>'
-            + '</div>'
-            + '<div class="cs-item-tags">' + tagsHtml + '</div>'
-          + '</div>'
-          + (item.content ? '<p class="cs-item-desc">' + esc(item.content) + '</p>' : '')
-          + '<div class="code-box">'
-            + '<button class="copy-btn" data-action="copy" data-code="' + esc(item.code) + '">Sao chép</button>'
-            + '<pre><code>' + esc(item.code) + '</code></pre>'
-          + '</div>'
-          + (item.notes ? '<div class="cs-item-notes"><b>Giải thích cú pháp / Cờ tham số:</b> ' + esc(item.notes) + '</div>' : '')
         + '</div>';
-      }).join('');
-    }
+      }
 
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">Cheat Sheets</h1>'
-          + '<div class="cs-header-stats">'
-            + '<span class="stat-pill">' + items.length + ' mục</span>'
-          + '</div>'
-        + '</div>'
+      var refsHtml = '';
+      if (m.references && m.references.length) {
+        refsHtml = '<div class="ai-ref-list">' + m.references.map(function (r) {
+          var f = r.file;
+          return '<button type="button" class="ai-ref-btn" data-action="open-file" data-id="' + esc(f.id) + '" data-doc="' + (f.isDoc ? '1' : '0') + '">'
+            + icon('file', 12) + '<span>' + esc(f.title.slice(0, 32)) + (f.title.length > 32 ? '...' : '') + '</span>'
+          + '</button>';
+        }).join('') + '</div>';
+      }
 
-        + '<div class="filter-pills-wrap">'
-          + '<div class="filter-pills">' + pillsHtml + '</div>'
-        + '</div>'
+      var saveAsNoteBtn = !m.draftFile && m.allowSave !== false
+        ? '<div class="ai-msg-actions"><button type="button" class="btn btn-ghost btn-sm" data-action="ai-save-reply" data-msg-idx="' + idx + '">' + icon('file-plus', 13) + '<span>Lưu câu trả lời thành file</span></button></div>'
+        : '';
 
-        + '<div class="search-wrap">'
-          + '<input type="text" id="csSearchInput" class="input" placeholder="Tìm nhanh câu lệnh, payload hoặc cờ tham số..." value="' + esc(filters.search || '') + '">'
-        + '</div>'
-
-        + '<div class="cs-list-grid">' + cardsHtml + '</div>'
-      + '</div>';
-
-    container.innerHTML = html;
-  };
-
-  /* ══════════════════════════════════════════
-     VIEW 5: Entries Archive (Tất cả ghi chú)
-     ══════════════════════════════════════════ */
-  Components.renderEntries = function (container, filters) {
-    filters = filters || {};
-    var categories = Store.getCategories();
-    var entries = Store.getEntries(filters);
-
-    var catOptions = categories.map(function (c) {
-      var sel = filters.categoryId === c.id ? ' selected' : '';
-      return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.name) + '</option>';
-    }).join('');
-
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">Tất Cả Ghi Chú</h1>'
-          + '<button class="btn btn-primary" data-action="navigate" data-view="create">+ Thêm mới</button>'
-        + '</div>'
-
-        + '<div class="search-toolbar-row">'
-          + '<input type="text" id="archiveSearchInput" class="input" placeholder="Tìm kiếm ghi chú (Ctrl+K)..." value="' + esc(filters.search || '') + '">'
-          + '<select id="archiveTypeFilter" class="input" style="max-width:200px;">'
-            + '<option value="">Tất cả loại mục</option>'
-            + '<option value="command"' + (filters.type === 'command' ? ' selected' : '') + '>Lệnh / Cheat Sheet</option>'
-            + '<option value="knowledge"' + (filters.type === 'knowledge' ? ' selected' : '') + '>Kiến thức / Lý thuyết</option>'
-            + '<option value="file"' + (filters.type === 'file' ? ' selected' : '') + '>File cấu hình</option>'
-          + '</select>'
-          + '<select id="archiveCatFilter" class="input" style="max-width:220px;"><option value="">Tất cả danh mục</option>' + catOptions + '</select>'
-        + '</div>';
-
-    if (!entries.length) {
-      html += '<div class="empty-box">Không tìm thấy ghi chú nào phù hợp.</div>';
-    } else {
-      var groupMap = {};
-      var groupOrder = [];
-      entries.forEach(function (e) {
-        if (!groupMap[e.categoryId]) {
-          groupMap[e.categoryId] = [];
-          groupOrder.push(e.categoryId);
-        }
-        groupMap[e.categoryId].push(e);
-      });
-
-      html += '<div class="entry-groups-wrap">';
-      groupOrder.forEach(function (catId) {
-        var items = groupMap[catId];
-        var catName = Store.getCategoryName(catId);
-        html += '<div class="entry-group-block">'
-          + '<div class="group-title-row">'
-            + '<h3 class="group-title">' + esc(catName) + '</h3>'
-            + '<span class="group-count">' + items.length + ' mục</span>'
-          + '</div>'
-          + '<div class="entry-list">' + items.map(renderEntryCard).join('') + '</div>'
-        + '</div>';
-      });
-      html += '</div>';
-    }
-
-    html += '</div>';
-    container.innerHTML = html;
-  };
-
-  /* ══════════════════════════════════════════
-     VIEW 6: Create / Edit Entry Form
-     ══════════════════════════════════════════ */
-  Components.renderEntryForm = function (container, entryId) {
-    var entry = entryId ? Store.getEntry(entryId) : null;
-    var isEdit = !!entry;
-    var categories = Store.getCategories();
-    var tagsStr = entry ? (entry.tags || []).join(', ') : '';
-
-    var catOptions = categories.map(function (c) {
-      var sel = entry && entry.categoryId === c.id ? ' selected' : '';
-      return '<option value="' + esc(c.id) + '"' + sel + '>' + esc(c.name) + '</option>';
-    }).join('');
-
-    var html = ''
-      + '<div class="page-wrap" style="max-width:780px;">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">' + (isEdit ? 'Chỉnh Sửa Ghi Chú' : 'Thêm Ghi Chú Mới') + '</h1>'
-        + '</div>'
-
-        + '<form id="entryForm" class="form card" style="padding:1.6rem;">'
-          + '<input type="hidden" id="entryId" value="' + esc(entry ? entry.id : '') + '">'
-
-          + '<div class="form-row-2">'
-            + '<div class="form-field">'
-              + '<label for="entryCategory">Danh mục</label>'
-              + '<select id="entryCategory" class="input">' + catOptions + '</select>'
-            + '</div>'
-            + '<div class="form-field">'
-              + '<label for="entryType">Loại mục</label>'
-              + '<select id="entryType" class="input">'
-                + '<option value="command"' + (entry && entry.type === 'command' ? ' selected' : '') + '>Lệnh / Cheat Sheet</option>'
-                + '<option value="knowledge"' + (entry && entry.type === 'knowledge' ? ' selected' : '') + '>Kiến thức / Lý thuyết</option>'
-                + '<option value="file"' + (entry && entry.type === 'file' ? ' selected' : '') + '>File cấu hình</option>'
-              + '</select>'
-            + '</div>'
-          + '</div>'
-
-          + '<div class="form-field">'
-            + '<label for="entryTitle">Tiêu đề ghi chú</label>'
-            + '<input type="text" id="entryTitle" class="input" placeholder="Ví dụ: Lệnh tail theo dõi log, Nmap SYN Scan, SQLi Auth Bypass..." value="' + esc(entry ? entry.title : '') + '" required>'
-          + '</div>'
-
-          + '<div class="form-field">'
-            + '<label for="entryContent">Nội dung giải thích / Chức năng</label>'
-            + '<textarea id="entryContent" class="input textarea" placeholder="Mô tả ý nghĩa, nguyên lý hoặc hướng dẫn sử dụng...">' + esc(entry ? entry.content : '') + '</textarea>'
-          + '</div>'
-
-          + '<div class="form-field">'
-            + '<label for="entryCode">Cú pháp câu lệnh / Payload (nếu có)</label>'
-            + '<textarea id="entryCode" class="input textarea code-textarea" placeholder="Nhập câu lệnh hoặc payload...">' + esc(entry ? entry.code : '') + '</textarea>'
-          + '</div>'
-
-          + '<div class="form-field">'
-            + '<label for="entryNotes">Ghi chú bổ sung / Giải thích flags</label>'
-            + '<textarea id="entryNotes" class="input textarea" style="min-height:80px;" placeholder="Lưu ý các cờ tham số hoặc cách phòng vệ...">' + esc(entry ? entry.notes : '') + '</textarea>'
-          + '</div>'
-
-          + '<div class="form-row-2">'
-            + '<div class="form-field">'
-              + '<label for="entryTags">Tags (phân cách bằng dấu phẩy)</label>'
-              + '<input type="text" id="entryTags" class="input" placeholder="vd: linux, grep, nmap, sqli" value="' + esc(tagsStr) + '">'
-            + '</div>'
-            + '<div class="form-field" style="display:flex;align-items:center;padding-top:1.4rem;">'
-              + '<label style="display:flex;align-items:center;gap:.6rem;cursor:pointer;">'
-                + '<input type="checkbox" id="entryPinned"' + (entry && entry.pinned ? ' checked' : '') + ' style="accent-color:var(--cyan);">'
-                + '<span>Ghim lên đầu Dashboard</span>'
-              + '</label>'
-            + '</div>'
-          + '</div>'
-
-          + '<div class="form-actions" style="margin-top:1rem;">'
-            + '<button type="submit" class="btn btn-primary">' + (isEdit ? 'Lưu cập nhật' : 'Thêm vào kho') + '</button>'
-            + '<button type="button" class="btn btn-ghost" data-action="navigate" data-view="entries">Hủy</button>'
-          + '</div>'
-        + '</form>'
-      + '</div>';
-
-    container.innerHTML = html;
-  };
-
-  /* ══════════════════════════════════════════
-     VIEW 7: Categories
-     ══════════════════════════════════════════ */
-  Components.renderCategories = function (container) {
-    var categories = Store.getCategories();
-
-    var catCards = categories.map(function (c) {
-      var count = Store.getEntries({ categoryId: c.id }).length;
-      return '<div class="card cat-card-item">'
-        + '<div class="cat-card-info">'
-          + '<h4 style="font-weight:600;font-size:1.05rem;color:var(--text-bright);">' + esc(c.name) + '</h4>'
-          + '<p style="color:var(--text-secondary);font-size:.85rem;margin-top:.2rem;">' + esc(c.desc || 'Chưa có mô tả') + ' · <b style="color:var(--cyan);">' + count + ' ghi chú</b></p>'
-        + '</div>'
-        + '<div class="cat-card-actions">'
-          + '<button class="btn btn-sm btn-secondary" data-action="view-category" data-id="' + esc(c.id) + '">Xem</button>'
-        + '</div>'
+      return '<div class="ai-msg ai-msg-bot">'
+        + '<div class="ai-bubble"><div class="md-body">' + MarkdownRef.render(m.text) + '</div>' + draftHtml + refsHtml + saveAsNoteBtn + '</div>'
       + '</div>';
     }).join('');
 
-    var html = ''
-      + '<div class="page-wrap" style="max-width:800px;">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">Danh Mục</h1>'
+    container.innerHTML = ''
+      + '<div class="ai-panel">'
+        + '<div class="ai-panel-head">'
+          + '<div class="ai-title-wrap">'
+            + icon('sparkles', 16)
+            + '<span class="ai-title">AI Agent</span>'
+            + '<span class="ai-mode-pill">' + esc(modeLabel) + '</span>'
+          + '</div>'
+          + '<div style="display:flex;gap:.25rem;">'
+            + '<button type="button" class="tiny-icon-btn" data-action="open-ai-settings" title="Cấu hình AI API">' + icon('settings', 15) + '</button>'
+            + '<button type="button" class="tiny-icon-btn" data-action="clear-ai-chat" title="Xóa hội thoại">' + icon('trash', 14) + '</button>'
+            + '<button type="button" class="tiny-icon-btn" data-action="toggle-ai" title="Đóng AI Agent">' + icon('x', 15) + '</button>'
+          + '</div>'
         + '</div>'
-        + '<div style="display:grid;gap:.8rem;">' + catCards + '</div>'
+        + contextHtml
+        + '<div class="ai-quick-chips">'
+          + '<button type="button" class="ai-chip" data-action="ai-chip" data-prompt="/note ">Tạo note nhanh</button>'
+          + '<button type="button" class="ai-chip" data-action="ai-chip" data-prompt="/find ">Tìm thông minh</button>'
+          + '<button type="button" class="ai-chip" data-action="ai-chip" data-prompt="/analyze" data-auto="1">Phân tích file này</button>'
+          + '<button type="button" class="ai-chip" data-action="ai-chip" data-prompt="nmap -sS -sV -p- 10.10.10.1">Giải thích lệnh</button>'
+        + '</div>'
+        + '<div class="ai-messages" id="aiMessagesBox">' + msgsHtml + '</div>'
+        + '<div class="ai-input-wrap">'
+          + '<textarea id="aiPromptInput" class="ai-textarea" rows="1" placeholder="Hỏi AI, dán lệnh, hoặc /note ..."></textarea>'
+          + '<button type="button" class="btn btn-primary btn-sm" style="height:40px;" data-action="send-ai" title="Gửi">' + icon('send', 15) + '</button>'
+        + '</div>'
       + '</div>';
-
-    container.innerHTML = html;
   };
 
   /* ══════════════════════════════════════════
-     VIEW 8: Backup & Data
+     5. MODALS
      ══════════════════════════════════════════ */
-  Components.renderBackup = function (container) {
+  Components.renderFolderModal = function (folder) {
+    var isEdit = !!folder;
+    return ''
+      + '<div class="modal-head">'
+        + '<h3 class="modal-title">' + (isEdit ? 'Sửa thư mục' : 'Tạo thư mục mới') + '</h3>'
+        + '<button type="button" class="tiny-icon-btn" data-action="close-modal">' + icon('x', 16) + '</button>'
+      + '</div>'
+      + '<form id="folderModalForm" class="modal-body">'
+        + '<input type="hidden" id="folderEditId" value="' + esc(isEdit ? folder.id : '') + '">'
+        + '<div class="modal-field">'
+          + '<label for="folderNameInput">Tên thư mục</label>'
+          + '<input type="text" id="folderNameInput" class="input-full" value="' + esc(isEdit ? folder.name : '') + '" placeholder="Ví dụ: Ghi chú công việc, Script Python..." required>'
+        + '</div>'
+        + '<div class="modal-field">'
+          + '<label for="folderDescInput">Mô tả ngắn</label>'
+          + '<input type="text" id="folderDescInput" class="input-full" value="' + esc(isEdit ? folder.desc : '') + '" placeholder="Mô tả nội dung thư mục...">'
+        + '</div>'
+        + '<div class="modal-actions">'
+          + '<button type="button" class="btn btn-ghost" data-action="close-modal">Hủy</button>'
+          + '<button type="submit" class="btn btn-primary">' + (isEdit ? 'Cập nhật' : 'Tạo thư mục') + '</button>'
+        + '</div>'
+      + '</form>';
+  };
+
+  Components.renderBackupModal = function () {
     var stats = Store.getStats();
-
-    var html = ''
-      + '<div class="page-wrap">'
-        + '<div class="page-header">'
-          + '<h1 class="main-heading">Sao Lưu &amp; Dữ Liệu</h1>'
+    return ''
+      + '<div class="modal-head">'
+        + '<h3 class="modal-title">Sao lưu &amp; Đồng bộ Dữ liệu</h3>'
+        + '<button type="button" class="tiny-icon-btn" data-action="close-modal">' + icon('x', 16) + '</button>'
+      + '</div>'
+      + '<div class="modal-body">'
+        + '<div style="font-size:.84rem;color:var(--text-secondary);">Hiện có <strong>' + stats.total + '</strong> file ghi chú trong <strong>' + stats.categories + '</strong> thư mục.</div>'
+        + '<div class="backup-action-card">'
+          + '<div class="backup-action-info"><h4>Đồng bộ từ Turso Cloud</h4><p>Kéo dữ liệu mới nhất từ cơ sở dữ liệu đám mây.</p></div>'
+          + '<button type="button" class="btn btn-soft btn-sm" data-action="sync-turso">' + icon('cloud', 14) + '<span>Đồng bộ</span></button>'
         + '</div>'
-
-        + '<div class="stats-row backup-cards-grid" style="margin-bottom:1.5rem;">'
-          + '<div class="card" style="padding:1.6rem;">'
-            + '<h3 style="font-size:1.15rem;color:var(--text-bright);margin-bottom:.5rem;">Khôi phục Dữ liệu Chuẩn Hóa</h3>'
-            + '<p style="color:var(--text-secondary);font-size:.88rem;line-height:1.5;margin-bottom:1.2rem;">'
-              + 'Khôi phục lại toàn bộ dữ liệu ghi chú và cheat sheets chuẩn hóa ban đầu.'
-            + '</p>'
-            + '<button class="btn btn-primary" data-action="restore-standard">Khôi phục ngay</button>'
-          + '</div>'
-
-          + '<div class="card" style="padding:1.6rem;">'
-            + '<h3 style="font-size:1.15rem;color:var(--text-bright);margin-bottom:.5rem;">Xuất File Sao Lưu (JSON)</h3>'
-            + '<p style="color:var(--text-secondary);font-size:.88rem;line-height:1.5;margin-bottom:1.2rem;">'
-              + 'Tải về file JSON đầy đủ chứa toàn bộ ghi chú và cheat sheets.'
-            + '</p>'
-            + '<button class="btn btn-cyan" data-action="export">Tải file JSON</button>'
+        + '<div class="backup-action-card">'
+          + '<div class="backup-action-info"><h4>Xuất toàn bộ dữ liệu (JSON)</h4><p>Tải xuống bản sao lưu đầy đủ tất cả file và thư mục.</p></div>'
+          + '<button type="button" class="btn btn-primary btn-sm" data-action="export-json">' + icon('download', 14) + '<span>Xuất JSON</span></button>'
+        + '</div>'
+        + '<div class="backup-action-card">'
+          + '<div class="backup-action-info"><h4>Nhập từ file JSON / Markdown (.md)</h4><p>Khôi phục từ file JSON hoặc nhập trực tiếp các file .md, .txt.</p></div>'
+          + '<div style="display:flex;gap:.4rem;">'
+            + '<button type="button" class="btn btn-sm" data-action="trigger-json-import">' + icon('upload', 14) + '<span>Nhập JSON</span></button>'
+            + '<button type="button" class="btn btn-sm" data-action="trigger-md-import">' + icon('file-plus', 14) + '<span>Nhập .md</span></button>'
           + '</div>'
         + '</div>'
-
-        + '<div class="card" style="padding:1.6rem;max-width:550px;">'
-          + '<h3 style="font-size:1.05rem;color:var(--text-bright);margin-bottom:.4rem;">Nhập dữ liệu từ file</h3>'
-          + '<p style="color:var(--text-secondary);font-size:.86rem;margin-bottom:1rem;">Nhập lại dữ liệu từ file sao lưu JSON trước đây.</p>'
-          + '<label class="btn btn-secondary" for="importFile">Chọn file JSON</label>'
-          + '<input id="importFile" type="file" accept=".json" hidden>'
+        + '<div class="backup-action-card">'
+          + '<div class="backup-action-info"><h4>Khôi phục dữ liệu chuẩn hóa gốc</h4><p>Đưa kho ghi chú về dữ liệu mặc định ban đầu.</p></div>'
+          + '<button type="button" class="btn btn-danger-ghost btn-sm" data-action="restore-seed">' + icon('refresh', 14) + '<span>Khôi phục gốc</span></button>'
         + '</div>'
       + '</div>';
-
-    container.innerHTML = html;
   };
 
-  window.Components = Components;
-})();
+  Components.renderAISettingsModal = function () {
+    var cfg = AIAgent.getConfig();
+    return ''
+      + '<div class="modal-head">'
+        + '<h3 class="modal-title">Cài đặt AI Agent</h3>'
+        + '<button type="button" class="tiny-icon-btn" data-action="close-modal">' + icon('x', 16) + '</button>'
+      + '</div>'
+      + '<form id="aiSettingsForm" class="modal-body">'
+        + '<div class="modal-field">'
+          + '<label for="aiProviderSelect">Chế độ xử lý</label>'
+          + '<select id="aiProviderSelect" class="input-full">'
+            + '<option value="local"' + (cfg.provider === 'local' ? ' selected' : '') + '>Local Smart Engine (Miễn phí, Offline, Không cần Key)</option>'
+            + '<option value="gemini"' + (cfg.provider === 'gemini' ? ' selected' : '') + '>Google Gemini API (Hỗ trợ RAG kho ghi chú)</option>'
+            + '<option value="openai"' + (cfg.provider === 'openai' ? ' selected' : '') + '>OpenAI-Compatible API</option>'
+          + '</select>'
+        + '</div>'
+        + '<div class="modal-field">'
+          + '<label for="aiApiKeyInput">API Key (chỉ lưu cục bộ trong trình duyệt)</label>'
+          + '<input type="password" id="aiApiKeyInput" class="input-full" value="' + esc(cfg.apiKey) + '" placeholder="AIza... hoặc sk-... (bỏ trống nếu dùng Local)">'
+        + '</div>'
+        + '<div class="modal-field">'
+          + '<label for="aiModelInput">Model</label>'
+          + '<input type="text" id="aiModelInput" class="input-full" value="' + esc(cfg.model) + '" placeholder="gemini-2.5-flash hoặc gpt-4o-mini">'
+        + '</div>'
+        + '<div class="modal-field">'
+          + '<label for="aiBaseUrlInput">Base URL (dành cho OpenAI-compatible)</label>'
+          + '<input type="text" id="aiBaseUrlInput" class="input-full" value="' + esc(cfg.baseUrl) + '" placeholder="https://api.openai.com/v1">'
+        + '</div>'
+        + '<div class="modal-actions">'
+          + '<button type="button" class="btn btn-ghost" data-action="close-modal">Đóng</button>'
+          + '<button type="submit" class="btn btn-primary">Lưu cài đặt</button>'
+        + '</div>'
+      + '</form>';
+  };
+
+  root.Components = Components;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Components;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
